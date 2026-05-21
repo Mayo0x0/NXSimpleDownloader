@@ -1,0 +1,17 @@
+# Build output
+build/
+*.elf
+*.nacp
+*.nro
+*.nso
+*.nsp
+*.map
+*.lst
+
+# Build helper script (local only)
+build.sh
+
+# Empty devkitPro placeholder directories
+data/
+include/
+exefs_src/

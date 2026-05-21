@@ -1,0 +1,19 @@
+; NX Simple Downloader - Configuration file
+; Copy this file as "config.ini" to the SD card at:
+;   sdmc:/switch/NXSimpleDownloader/config.ini
+
+[downloader]
+
+; Full URL of the file to download
+url         = https://example.com/myupdate.nro
+
+; Target directory on the SD card (must end with /)
+destination = sdmc:/switch/MyApp/
+
+; File name to save as (overwrites any existing file)
+filename    = myupdate.nro
+
+; SSL certificate verification for HTTPS connections (default: true)
+;   true  = verify certificate against the system CA store (recommended)
+;   false = skip verification, accepts self-signed certificates
+; ssl_verify = false
