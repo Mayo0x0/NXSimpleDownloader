@@ -18,6 +18,9 @@ DATA        := data
 INCLUDES    := include
 EXEFS_SRC   := exefs_src
 
+# JSON config for npdmtool — required for the NSP target
+export APP_JSON := $(TOPDIR)/$(TARGET).json
+
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
 CFLAGS := -g -Wall -O2 -ffunction-sections \
@@ -65,11 +68,10 @@ export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 
 export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
+# icon.jpg in the project root is picked up automatically
 ifeq ($(strip $(ICON)),)
   icons := $(wildcard *.jpg)
-  ifneq (,$(findstring $(TARGET).jpg,$(icons)))
-    export APP_ICON := $(TOPDIR)/$(TARGET).jpg
-  else ifneq (,$(findstring icon.jpg,$(icons)))
+  ifneq (,$(findstring icon.jpg,$(icons)))
     export APP_ICON := $(TOPDIR)/icon.jpg
   endif
 else
@@ -84,6 +86,10 @@ ifeq ($(strip $(NO_NACP)),)
   export NROFLAGS += --nacp=$(CURDIR)/$(TARGET).nacp
 endif
 
+ifneq ($(APP_JSON),)
+  export NPDMFLAGS += --json=$(APP_JSON)
+endif
+
 .PHONY: $(BUILD) clean all
 
 all: $(BUILD)
@@ -94,15 +100,20 @@ $(BUILD):
 
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf
+	@rm -fr $(BUILD) exefs \
+	    $(TARGET).nro $(TARGET).nsp $(TARGET).nso \
+	    $(TARGET).nacp $(TARGET).npdm $(TARGET).elf
 
 else
 
 DEPENDS := $(OFILES:.o=.d)
 
-all: $(OUTPUT).nro
+# Build both NRO (homebrew menu) and NSP (Atmosphere title)
+all: $(OUTPUT).nro $(OUTPUT).nsp
 
 $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
+
+$(OUTPUT).nsp: $(OUTPUT).nso $(OUTPUT).npdm
 
 $(OUTPUT).elf: $(OFILES)
 $(OFILES_SRC): $(HFILES_BIN)
