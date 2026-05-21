@@ -18,9 +18,6 @@ DATA        := data
 INCLUDES    := include
 EXEFS_SRC   := exefs_src
 
-# JSON config for npdmtool — required for the NSP target
-export APP_JSON := $(TOPDIR)/$(TARGET).json
-
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
 CFLAGS := -g -Wall -O2 -ffunction-sections \
@@ -86,10 +83,6 @@ ifeq ($(strip $(NO_NACP)),)
   export NROFLAGS += --nacp=$(CURDIR)/$(TARGET).nacp
 endif
 
-ifneq ($(APP_JSON),)
-  export NPDMFLAGS += --json=$(APP_JSON)
-endif
-
 .PHONY: $(BUILD) clean all
 
 all: $(BUILD)
@@ -101,19 +94,15 @@ $(BUILD):
 clean:
 	@echo clean ...
 	@rm -fr $(BUILD) exefs \
-	    $(TARGET).nro $(TARGET).nsp $(TARGET).nso \
-	    $(TARGET).nacp $(TARGET).npdm $(TARGET).elf
+	    $(TARGET).nro $(TARGET).nacp $(TARGET).elf
 
 else
 
 DEPENDS := $(OFILES:.o=.d)
 
-# Build both NRO (homebrew menu) and NSP (Atmosphere title)
-all: $(OUTPUT).nro $(OUTPUT).nsp
+all: $(OUTPUT).nro
 
 $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
-
-$(OUTPUT).nsp: $(OUTPUT).nso $(OUTPUT).npdm
 
 $(OUTPUT).elf: $(OFILES)
 $(OFILES_SRC): $(HFILES_BIN)
