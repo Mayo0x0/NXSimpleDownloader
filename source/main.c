@@ -181,9 +181,18 @@ int main(int argc, char *argv[]) {
     printf("Network ...");
     consoleUpdate(NULL);
 
-    Result rc = socketInitializeDefault();
+    Result rc = nifmInitialize(NifmServiceType_User);
     if (R_FAILED(rc)) {
-        printf(" FAILED (0x%08X)\n", rc);
+        printf(" FAILED (nifm 0x%08X)\n", rc);
+        wait_for_plus(&pad);
+        consoleExit(NULL);
+        return 1;
+    }
+
+    rc = socketInitializeDefault();
+    if (R_FAILED(rc)) {
+        nifmExit();
+        printf(" FAILED (socket 0x%08X)\n", rc);
         wait_for_plus(&pad);
         consoleExit(NULL);
         return 1;
@@ -198,6 +207,7 @@ int main(int argc, char *argv[]) {
     int status = http_download(cfg.url, out_path, cfg.ssl_verify);
 
     socketExit();
+    nifmExit();
 
     if (status != 200) {
         printf("\n[ERROR] Download failed (status %d).\n", status);

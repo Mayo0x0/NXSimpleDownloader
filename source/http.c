@@ -92,16 +92,31 @@ static int tcp_connect(const char *host, int port) {
     char port_s[12];
     snprintf(port_s, sizeof(port_s), "%d", port);
 
-    struct addrinfo hints = { .ai_family = AF_UNSPEC,
-                               .ai_socktype = SOCK_STREAM };
-    struct addrinfo *res;
-    if (getaddrinfo(host, port_s, &hints, &res) != 0) return -1;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family   = AF_INET;       /* IPv4 only — avoids IPv6 fallback */
+    hints.ai_socktype = SOCK_STREAM;
+
+    struct addrinfo *res = NULL;
+    int gai_rc = getaddrinfo(host, port_s, &hints, &res);
+    if (gai_rc != 0) {
+        printf("    [net] getaddrinfo failed: %s\n", gai_strerror(gai_rc));
+        consoleUpdate(NULL);
+        return -1;
+    }
 
     int fd = -1;
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) continue;
+        if (fd < 0) {
+            printf("    [net] socket() failed: %s\n", strerror(errno));
+            consoleUpdate(NULL);
+            continue;
+        }
         if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        printf("    [net] connect() failed: %s (errno %d)\n",
+               strerror(errno), errno);
+        consoleUpdate(NULL);
         close(fd); fd = -1;
     }
     freeaddrinfo(res);
