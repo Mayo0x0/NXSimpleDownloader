@@ -2,7 +2,7 @@
  * http.c - HTTP/HTTPS file downloader for Nintendo Switch
  *
  * Transport:
- *   HTTP  -> BSD sockets (socketInitializeDefault)
+ *   HTTP  -> BSD sockets (socketInitializeDefault + nifmInitialize)
  *   HTTPS -> BSD sockets + libnx SSL service (system CA store)
  *
  * Supported:
@@ -34,10 +34,13 @@
 #include <switch.h>
 
 /* ── Tuning ─────────────────────────────────────────────────────── */
-#define MAX_REDIRECTS  5
-#define HEADER_MAX     8192          /* max header block size        */
-#define BODY_BUF       (32  * 1024)  /* body recv buffer             */
-#define MAX_URL_LEN    2048
+#define MAX_REDIRECTS      5
+#define HEADER_MAX         8192           /* max header block size     */
+#define BODY_BUF           (128 * 1024)   /* 128 KB receive chunks     */
+#define SOCKET_RCVBUF      (256 * 1024)   /* kernel recv buffer        */
+#define CONNECT_TIMEOUT_S  10
+#define PROGRESS_INTERVAL  (256 * 1024)   /* redraw every 256 KB       */
+#define MAX_URL_LEN        2048
 
 /* ── URL parser ─────────────────────────────────────────────────── */
 typedef struct {
@@ -83,15 +86,21 @@ static bool parse_url(const char *url, ParsedUrl *out) {
 }
 
 /* ── Connection abstraction ─────────────────────────────────────── */
+/*
+ * peek[] holds bytes received along with the headers that belong to
+ * the body.  conn_recv() drains this buffer first before calling into
+ * the socket / SSL layer, so every body reader gets a consistent view.
+ */
 typedef struct {
     int           sockfd;
     bool          ssl_active;
     SslContext    ssl_ctx;
     SslConnection ssl_conn;
-    int           ssl_out_fd;   /* returned by SetSocketDescriptor  */
+    int           ssl_out_fd;
+    char          peek[HEADER_MAX];
+    int           peek_len;
+    int           peek_pos;
 } Conn;
-
-#define CONNECT_TIMEOUT_S 10
 
 static int tcp_connect(const char *host, int port) {
     char port_s[12];
@@ -112,7 +121,6 @@ static int tcp_connect(const char *host, int port) {
 
     int fd = -1;
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
-        /* Show resolved IP */
         struct sockaddr_in *sa = (struct sockaddr_in *)ai->ai_addr;
         printf("    [net] trying %s:%d\n", inet_ntoa(sa->sin_addr), port);
         consoleUpdate(NULL);
@@ -124,14 +132,17 @@ static int tcp_connect(const char *host, int port) {
             continue;
         }
 
-        /* Switch to non-blocking so connect() doesn't hang forever */
+        /* Enlarge kernel receive buffer for better throughput */
+        int rcvbuf = SOCKET_RCVBUF;
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+
+        /* Non-blocking connect with timeout */
         int flags = fcntl(fd, F_GETFL, 0);
         fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 
         int ret = connect(fd, ai->ai_addr, ai->ai_addrlen);
         if (ret == 0) {
-            /* Connected immediately */
-            fcntl(fd, F_SETFL, flags);
+            fcntl(fd, F_SETFL, flags);  /* restore blocking */
             break;
         }
         if (errno != EINPROGRESS) {
@@ -142,7 +153,6 @@ static int tcp_connect(const char *host, int port) {
             continue;
         }
 
-        /* Wait up to CONNECT_TIMEOUT_S seconds for the handshake */
         fd_set wset;
         FD_ZERO(&wset);
         FD_SET(fd, &wset);
@@ -156,7 +166,6 @@ static int tcp_connect(const char *host, int port) {
             continue;
         }
 
-        /* Verify the connection actually succeeded */
         int err = 0;
         socklen_t errlen = sizeof(err);
         getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
@@ -168,8 +177,7 @@ static int tcp_connect(const char *host, int port) {
             continue;
         }
 
-        /* Restore blocking mode for send/recv */
-        fcntl(fd, F_SETFL, flags);
+        fcntl(fd, F_SETFL, flags);  /* restore blocking */
         break;
     }
     freeaddrinfo(res);
@@ -182,7 +190,7 @@ static bool conn_open(const ParsedUrl *url, Conn *c, bool ssl_verify) {
 
     c->sockfd = tcp_connect(url->host, url->port);
     if (c->sockfd < 0) return false;
-    if (!url->https)   return true;   /* plain HTTP: done */
+    if (!url->https)   return true;
 
     /* ── HTTPS: libnx SSL service ─────────────────────────────── */
     if (R_FAILED(sslInitialize(3))) goto fail_sock;
@@ -193,28 +201,15 @@ static bool conn_open(const ParsedUrl *url, Conn *c, bool ssl_verify) {
     if (R_FAILED(sslContextCreateConnection(&c->ssl_ctx, &c->ssl_conn)))
         goto fail_ctx;
 
-    /* Always set hostname for SNI, even when verification is off */
     if (R_FAILED(sslConnectionSetHostName(&c->ssl_conn,
                                            url->host, strlen(url->host))))
         goto fail_conn;
 
     if (!ssl_verify) {
-        /*
-         * Allow self-signed / untrusted certificates.
-         *
-         * Step 1: Enable SkipDefaultVerify [FW 5.0.0+]
-         *   Without this flag, SetVerifyOption(0) on FW 5.0.0+ would fail
-         *   because the SSL service enforces PeerCa | HostName by default.
-         *
-         * Step 2: Set verify options to 0
-         *   -> Certificate is not checked against the CA store or hostname.
-         */
         sslConnectionSetOption(&c->ssl_conn, SslOptionType_SkipDefaultVerify, true);
         sslConnectionSetVerifyOption(&c->ssl_conn, 0);
     }
-    /* ssl_verify == true: defaults (PeerCa | HostName) remain active */
 
-    /* Hand our TCP socket to the SSL service */
     c->ssl_out_fd = socketSslConnectionSetSocketDescriptor(&c->ssl_conn,
                                                             c->sockfd);
     if (c->ssl_out_fd < 0 && errno != ENOENT) goto fail_conn;
@@ -256,7 +251,7 @@ static ssize_t conn_send(Conn *c, const void *buf, size_t len) {
     return send(c->sockfd, buf, len, 0);
 }
 
-/* Returns > 0 on data, 0 on clean close, -1 on error */
+/* Raw read from socket / SSL — no peek buffer */
 static ssize_t conn_recv_raw(Conn *c, void *buf, size_t max) {
     if (c->ssl_active) {
         u32 got = 0;
@@ -266,29 +261,60 @@ static ssize_t conn_recv_raw(Conn *c, void *buf, size_t max) {
     return recv(c->sockfd, buf, max, 0);
 }
 
-/* Receive exactly 1 byte */
-static bool conn_recv1(Conn *c, unsigned char *b) {
-    return conn_recv_raw(c, b, 1) == 1;
+/*
+ * Buffered read — drains peek[] first (body bytes captured during
+ * chunk-based header reading), then falls through to conn_recv_raw.
+ */
+static ssize_t conn_recv(Conn *c, void *buf, size_t max) {
+    if (c->peek_pos < c->peek_len) {
+        size_t avail = (size_t)(c->peek_len - c->peek_pos);
+        size_t take  = avail < max ? avail : max;
+        memcpy(buf, c->peek + c->peek_pos, take);
+        c->peek_pos += (int)take;
+        return (ssize_t)take;
+    }
+    return conn_recv_raw(c, buf, max);
 }
 
-/* ── Header reading (byte-by-byte until \r\n\r\n) ───────────────── */
+static bool conn_recv1(Conn *c, unsigned char *b) {
+    return conn_recv(c, b, 1) == 1;
+}
+
+/* ── Header reading (chunk-based, not byte-by-byte) ─────────────── */
+/*
+ * Read in large chunks until \r\n\r\n is found.
+ * Any bytes past the header end are stored in c->peek[] so the body
+ * readers see a seamless byte stream via conn_recv().
+ *
+ * This replaces the previous byte-by-byte loop which issued one IPC
+ * call per byte — extremely slow on the Switch BSD socket service.
+ */
 static bool read_headers(Conn *c, char *buf, int max, int *len) {
     *len = 0;
-    while (*len < max - 1) {
-        unsigned char b;
-        if (!conn_recv1(c, &b)) return false;
-        buf[(*len)++] = (char)b;
-        if (*len >= 4 &&
-            buf[*len-4] == '\r' && buf[*len-3] == '\n' &&
-            buf[*len-2] == '\r' && buf[*len-1] == '\n') {
+    for (;;) {
+        ssize_t r = conn_recv_raw(c, buf + *len, (size_t)(max - *len - 1));
+        if (r <= 0) return false;
+        *len += (int)r;
+        buf[*len] = '\0';
+
+        char *end = strstr(buf, "\r\n\r\n");
+        if (end) {
+            int hdr_end = (int)(end - buf) + 4;
+            int extra   = *len - hdr_end;
+            if (extra > 0 && extra <= HEADER_MAX) {
+                memcpy(c->peek, buf + hdr_end, (size_t)extra);
+                c->peek_len = extra;
+                c->peek_pos = 0;
+            }
+            *len = hdr_end;
             buf[*len] = '\0';
             return true;
         }
+        if (*len >= max - 1) return false; /* header overflow */
     }
-    return false; /* buffer overflow */
 }
 
-/* ── Header value lookup (case-insensitive, line-by-line) ────────── */
+/* ── Header value lookup (case-insensitive) ─────────────────────── */
 static const char *find_header(const char *hdr, const char *name) {
     size_t nl = strlen(name);
     const char *p = hdr;
@@ -305,7 +331,6 @@ static const char *find_header(const char *hdr, const char *name) {
 }
 
 static int parse_status(const char *hdr) {
-    /* "HTTP/1.x NNN ..." */
     const char *sp = strchr(hdr, ' ');
     return sp ? atoi(sp + 1) : -1;
 }
@@ -331,15 +356,34 @@ static bool get_location(const char *hdr, char *out, int max) {
     return true;
 }
 
-/* ── Progress bar ────────────────────────────────────────────────── */
+/* ── Progress bar (throttled) ────────────────────────────────────── */
+/*
+ * consoleUpdate() is expensive — it redraws the full framebuffer.
+ * Throttle: redraw only when the displayed percentage changes (known
+ * size) or every PROGRESS_INTERVAL bytes (unknown size).
+ * Call with done==-1 to reset state between downloads.
+ */
+static int       s_last_pct  = -1;
+static long long s_last_step = -1;
+
+static void progress_reset(void) {
+    s_last_pct  = -1;
+    s_last_step = -1;
+}
+
 static void show_progress(long long done, long long total) {
     if (total > 0) {
-        int pct  = (int)((done * 100) / total);
+        int pct = (int)((done * 100) / total);
+        if (pct == s_last_pct) return;
+        s_last_pct = pct;
         int fill = pct * 38 / 100;
         printf("\r  [");
         for (int i = 0; i < 38; i++) putchar(i < fill ? '#' : '-');
         printf("] %3d%%  (%lld / %lld KB)", pct, done / 1024, total / 1024);
     } else {
+        long long step = done / PROGRESS_INTERVAL;
+        if (step == s_last_step) return;
+        s_last_step = step;
         printf("\r  Received: %lld KB", done / 1024);
     }
     consoleUpdate(NULL);
@@ -356,7 +400,7 @@ static long long read_body_length(Conn *c, FILE *fp, long long total) {
     while (done < total) {
         size_t want = (size_t)(total - done);
         if (want > BODY_BUF) want = BODY_BUF;
-        ssize_t r = conn_recv_raw(c, buf, want);
+        ssize_t r = conn_recv(c, buf, want);
         if (r <= 0) break;
         fwrite(buf, 1, (size_t)r, fp);
         done += r;
@@ -388,11 +432,10 @@ static long long read_body_chunked(Conn *c, FILE *fp) {
         long chunk = strtol(size_line, NULL, 16);
         if (chunk <= 0) break;
 
-        /* Read chunk body */
         long rem = chunk;
         while (rem > 0) {
             size_t want = (size_t)(rem < BODY_BUF ? rem : BODY_BUF);
-            ssize_t r = conn_recv_raw(c, buf, want);
+            ssize_t r = conn_recv(c, buf, want);
             if (r <= 0) goto done;
             fwrite(buf, 1, (size_t)r, fp);
             total += r; rem -= r;
@@ -400,7 +443,7 @@ static long long read_body_chunked(Conn *c, FILE *fp) {
 
         /* Consume trailing \r\n after chunk data */
         unsigned char crlf[2];
-        conn_recv_raw(c, crlf, 2);
+        conn_recv(c, crlf, 2);
 
         show_progress(total, -1);
     }
@@ -416,7 +459,7 @@ static long long read_body_close(Conn *c, FILE *fp) {
 
     long long total = 0;
     ssize_t r;
-    while ((r = conn_recv_raw(c, buf, BODY_BUF)) > 0) {
+    while ((r = conn_recv(c, buf, BODY_BUF)) > 0) {
         fwrite(buf, 1, (size_t)r, fp);
         total += r;
         show_progress(total, -1);
@@ -518,6 +561,8 @@ static int do_download(const char *url, const char *out_path,
 
     printf("  Downloading...\n");
     consoleUpdate(NULL);
+
+    progress_reset();
 
     long long received;
     if (chunked)
