@@ -25,8 +25,11 @@
 #include <ctype.h>
 #include <errno.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <netdb.h>
+#include <arpa/inet.h>
 
 #include <switch.h>
 
@@ -88,36 +91,86 @@ typedef struct {
     int           ssl_out_fd;   /* returned by SetSocketDescriptor  */
 } Conn;
 
+#define CONNECT_TIMEOUT_S 10
+
 static int tcp_connect(const char *host, int port) {
     char port_s[12];
     snprintf(port_s, sizeof(port_s), "%d", port);
 
     struct addrinfo hints;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family   = AF_INET;       /* IPv4 only — avoids IPv6 fallback */
+    hints.ai_family   = AF_INET;       /* IPv4 only */
     hints.ai_socktype = SOCK_STREAM;
 
     struct addrinfo *res = NULL;
     int gai_rc = getaddrinfo(host, port_s, &hints, &res);
     if (gai_rc != 0) {
-        printf("    [net] getaddrinfo failed: %s\n", gai_strerror(gai_rc));
+        printf("    [net] getaddrinfo: %s\n", gai_strerror(gai_rc));
         consoleUpdate(NULL);
         return -1;
     }
 
     int fd = -1;
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        /* Show resolved IP */
+        struct sockaddr_in *sa = (struct sockaddr_in *)ai->ai_addr;
+        printf("    [net] trying %s:%d\n", inet_ntoa(sa->sin_addr), port);
+        consoleUpdate(NULL);
+
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) {
-            printf("    [net] socket() failed: %s\n", strerror(errno));
+            printf("    [net] socket(): %s\n", strerror(errno));
             consoleUpdate(NULL);
             continue;
         }
-        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
-        printf("    [net] connect() failed: %s (errno %d)\n",
-               strerror(errno), errno);
-        consoleUpdate(NULL);
-        close(fd); fd = -1;
+
+        /* Switch to non-blocking so connect() doesn't hang forever */
+        int flags = fcntl(fd, F_GETFL, 0);
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+        int ret = connect(fd, ai->ai_addr, ai->ai_addrlen);
+        if (ret == 0) {
+            /* Connected immediately */
+            fcntl(fd, F_SETFL, flags);
+            break;
+        }
+        if (errno != EINPROGRESS) {
+            printf("    [net] connect(): %s (errno %d)\n",
+                   strerror(errno), errno);
+            consoleUpdate(NULL);
+            close(fd); fd = -1;
+            continue;
+        }
+
+        /* Wait up to CONNECT_TIMEOUT_S seconds for the handshake */
+        fd_set wset;
+        FD_ZERO(&wset);
+        FD_SET(fd, &wset);
+        struct timeval tv = { .tv_sec = CONNECT_TIMEOUT_S, .tv_usec = 0 };
+        ret = select(fd + 1, NULL, &wset, NULL, &tv);
+        if (ret <= 0) {
+            printf("    [net] connect timed out after %ds\n",
+                   CONNECT_TIMEOUT_S);
+            consoleUpdate(NULL);
+            close(fd); fd = -1;
+            continue;
+        }
+
+        /* Verify the connection actually succeeded */
+        int err = 0;
+        socklen_t errlen = sizeof(err);
+        getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
+        if (err != 0) {
+            printf("    [net] connect(): %s (errno %d)\n",
+                   strerror(err), err);
+            consoleUpdate(NULL);
+            close(fd); fd = -1;
+            continue;
+        }
+
+        /* Restore blocking mode for send/recv */
+        fcntl(fd, F_SETFL, flags);
+        break;
     }
     freeaddrinfo(res);
     return fd;
