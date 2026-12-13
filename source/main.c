@@ -99,6 +99,7 @@ static void wait_for_plus(PadState *pad) {
         padUpdate(pad);
         if (padGetButtonsDown(pad) & HidNpadButton_Plus) break;
         consoleUpdate(NULL);
+        svcSleepThread(16 * 1000000ULL);   /* ~60 Hz, avoid busy loop */
     }
 }
 
@@ -108,6 +109,8 @@ int main(int argc, char *argv[]) {
 
     consoleInit(NULL);
 
+    /* Without this, padUpdate() reports no buttons at all */
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
 
