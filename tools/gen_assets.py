@@ -166,13 +166,13 @@ def make_screenshot(out_path: str):
     ]
     by = ty + 172
     for b in bullets:
-        draw.text((tx, by),      "▸", font=f_small, fill=RED)
+        draw.text((tx, by),      "•", font=f_small, fill=RED)
         draw.text((tx + 24, by), b,   font=f_small, fill=LGRAY)
         by += 38
 
     # Version / Author tags
     ty2 = panel_y + panel_h + 14
-    for tag, col in [("v1.0.0", ACCENT), ("by Mayo0x0", LGRAY),
+    for tag, col in [("v1.0.1", ACCENT), ("by Mayo0x0", LGRAY),
                      ("PolyForm Noncommercial", DGRAY)]:
         bbox = draw.textbbox((0,0), tag, font=f_tag)
         tw = bbox[2] - bbox[0] + 24
