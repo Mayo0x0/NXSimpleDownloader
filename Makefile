@@ -9,7 +9,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 APP_TITLE   := NX Simple Downloader
 APP_AUTHOR  := Mayo0x0
-APP_VERSION := 1.0.1
+APP_VERSION := 1.1.0
 
 TARGET      := NXSimpleDownloader
 BUILD       := build
