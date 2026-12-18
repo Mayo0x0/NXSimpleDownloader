@@ -1,9 +1,10 @@
 # NX Simple Downloader
 
-A Nintendo Switch homebrew application that reads a download URL from a `.ini` configuration file, fetches the file over HTTP or HTTPS, and saves it to a predefined directory on the SD card — overwriting any existing file.
+A Nintendo Switch homebrew application that reads a list of downloads from a `.ini` configuration file. Pick an entry on the Switch, press **A**, and the file is fetched over HTTP or HTTPS and saved to its predefined directory on the SD card — overwriting any existing file.
 
 ## Features
 
+- **Multiple downloads** — list up to 20 entries in `config.ini` and choose one on the Switch
 - **HTTP & HTTPS** support via libnx BSD sockets and the native Switch SSL service
 - **No external portlibs required** — no libcurl, no mbedtls package; everything is built on libnx alone
 - **Automatic redirects** — follows up to 5 HTTP 3xx redirects
@@ -48,25 +49,29 @@ This produces `NXSimpleDownloader.nro`.
 
 ## Configuration
 
-```ini
-[downloader]
+Each `[section]` is one download entry. The section name is the label shown in the list, so give every entry a unique name.
 
+```ini
+[My App]
 ; Full URL of the file to download
 url         = https://example.com/myupdate.nro
-
-; Target directory on the SD card (must start with sdmc:/ and end with /)
+; Target directory on the SD card (must start with sdmc:/)
 destination = sdmc:/switch/MyApp/
-
 ; Filename to save as (overwrites any existing file)
 filename    = myupdate.nro
-
 ; SSL certificate verification for HTTPS (default: true)
-;   true  = verify against system CA store (recommended)
 ;   false = skip verification, accepts self-signed certificates
 ; ssl_verify = false
+
+[Local Server]
+url         = http://192.168.1.10/tools/mytool.nro
+destination = sdmc:/switch/MyTool/
+filename    = mytool.nro
 ```
 
-### Options
+Configs from v1.0.x with a single `[downloader]` section still work; they simply show one entry.
+
+### Options (per entry)
 
 | Key | Required | Default | Description |
 |-----|----------|---------|-------------|
@@ -87,12 +92,15 @@ filename    = myupdate.nro
 
 | Button | Action |
 |--------|--------|
+| Up / Down | Select an entry |
+| `A` | Download the selected entry |
+| `B` | Return to the list after a download |
 | `+` | Exit the app |
 
 ## How It Works
 
 ```
-config.ini  ──►  parse URL + path
+config.ini  ──►  list of entries ──► select + [A]
                       │
                  socket connect (TCP)
                       │

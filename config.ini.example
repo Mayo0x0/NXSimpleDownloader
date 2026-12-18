@@ -1,13 +1,16 @@
 ; NX Simple Downloader - Configuration file
 ; Copy this file as "config.ini" to the SD card at:
 ;   sdmc:/switch/NXSimpleDownloader/config.ini
+;
+; Each [section] is one download entry. The section name is shown in the
+; list on the Switch; use a unique name per entry (up to 20 entries).
 
-[downloader]
+[My App]
 
 ; Full URL of the file to download
 url         = https://example.com/myupdate.nro
 
-; Target directory on the SD card (must end with /)
+; Target directory on the SD card (must start with sdmc:/)
 destination = sdmc:/switch/MyApp/
 
 ; File name to save as (overwrites any existing file)
@@ -17,3 +20,8 @@ filename    = myupdate.nro
 ;   true  = verify certificate against the system CA store (recommended)
 ;   false = skip verification, accepts self-signed certificates
 ; ssl_verify = false
+
+[Local Server]
+url         = http://192.168.1.10/tools/mytool.nro
+destination = sdmc:/switch/MyTool/
+filename    = mytool.nro
