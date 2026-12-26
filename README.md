@@ -2,6 +2,10 @@
 
 A Nintendo Switch homebrew application that reads a list of downloads from a `.ini` configuration file. Pick an entry on the Switch, press **A**, and the file is fetched over HTTP or HTTPS and saved to its predefined directory on the SD card — overwriting any existing file.
 
+Since v1.2.0 an entry can also browse a web server's directory listing, so you can pick any file on the server and choose where to save it.
+
+![NX Simple Downloader](store/screenshot.jpg)
+
 ## Features
 
 - **Multiple downloads** — list up to 20 entries in `config.ini` and choose one on the Switch
@@ -14,6 +18,10 @@ A Nintendo Switch homebrew application that reads a list of downloads from a `.i
 - **Self-signed certificate** support via `ssl_verify = false`
 - **SD card enforcement** — the app refuses to write anywhere other than `sdmc:/`, protecting the Switch NAND from accidental or malicious writes
 - **Path traversal protection** — `..` sequences in `destination` and `filename` are rejected
+
+## Download
+
+Get the latest `NXSimpleDownloader.nro` from the [releases page](https://github.com/Mayo0x0/NXSimpleDownloader/releases/latest). To build it yourself, see [Building](#building).
 
 ## Requirements
 
@@ -84,7 +92,11 @@ browse      = true
 destination = sdmc:/switch/
 ```
 
-Open folders with `A`, go back with `B`. When you pick a file, the on-screen keyboard asks for the target directory and the file name. After a successful download both are saved per file URL in `sdmc:/switch/NXSimpleDownloader/history.txt`, so the next download of the same file is prefilled with them.
+Open folders with `A`, go back with `B`. When you pick a file, the on-screen keyboard asks for the target directory and the file name. After a successful download both are saved per file URL in `sdmc:/switch/NXSimpleDownloader/history.txt`, so the next download of the same file is prefilled with them. The same security checks as for fixed entries apply to what you type.
+
+Supported listing formats: Apache, nginx, lighttpd, IIS, Caddy and `python -m http.server`. Sort links, the parent-directory link and links to other servers are hidden.
+
+Limits: at most 256 items per folder are shown, and the listing page is loaded into memory as a whole.
 
 ### Options (per entry)
 
@@ -100,8 +112,8 @@ Open folders with `A`, go back with `B`. When you pick a file, the on-screen key
 
 | Check | Details |
 |-------|---------|
-| SD card only | `destination` must start with `sdmc:/` — writing to NAND (`bis:/`) or any other mount point is rejected |
-| No path traversal | `..` segments in `destination` and `filename` are blocked |
+| SD card only | `destination` (and the directory typed while browsing) must start with `sdmc:/` — writing to NAND (`bis:/`) or any other mount point is rejected |
+| No path traversal | `..` segments in `destination` and `filename` are blocked, including keyboard input while browsing |
 | Filename safety | `/` and `\` characters in `filename` are not allowed |
 
 ## Controls
@@ -118,6 +130,9 @@ Open folders with `A`, go back with `B`. When you pick a file, the on-screen key
 ```
 config.ini  ──►  list of entries ──► select + [A]
                       │
+        (browse entry: load directory listing,
+         pick a file, type folder + file name)
+                      │
                  socket connect (TCP)
                       │
               ┌───────┴────────┐
@@ -132,6 +147,9 @@ config.ini  ──►  list of entries ──► select + [A]
              (headers + body)
                       │
               write to sdmc:/
+                      │
+     (browse entry: remember folder + name
+              in history.txt)
 ```
 
 ## License
