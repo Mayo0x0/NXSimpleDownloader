@@ -5,6 +5,7 @@ A Nintendo Switch homebrew application that reads a list of downloads from a `.i
 ## Features
 
 - **Multiple downloads** — list up to 20 entries in `config.ini` and choose one on the Switch
+- **Directory browser** — browse a web server's directory listing, pick any file, and choose where to save it; the target is remembered per file
 - **HTTP & HTTPS** support via libnx BSD sockets and the native Switch SSL service
 - **No external portlibs required** — no libcurl, no mbedtls package; everything is built on libnx alone
 - **Automatic redirects** — follows up to 5 HTTP 3xx redirects
@@ -71,14 +72,29 @@ filename    = mytool.nro
 
 Configs from v1.0.x with a single `[downloader]` section still work; they simply show one entry.
 
+### Browsing a web server directory
+
+Set `browse = true` to list all files and folders of a directory instead of downloading one fixed file. The web server must have directory listing enabled (Apache `Options +Indexes`, nginx `autoindex on`, IIS directory browsing, Caddy `file_server browse`, `python -m http.server`).
+
+```ini
+[My Server]
+url         = http://192.168.1.10/files/
+browse      = true
+; Suggested target directory for files without history (default: sdmc:/)
+destination = sdmc:/switch/
+```
+
+Open folders with `A`, go back with `B`. When you pick a file, the on-screen keyboard asks for the target directory and the file name. After a successful download both are saved per file URL in `sdmc:/switch/NXSimpleDownloader/history.txt`, so the next download of the same file is prefilled with them.
+
 ### Options (per entry)
 
 | Key | Required | Default | Description |
 |-----|----------|---------|-------------|
 | `url` | Yes | — | Full HTTP or HTTPS URL |
-| `destination` | Yes | — | Target directory, must start with `sdmc:/` |
-| `filename` | Yes | — | Output filename |
+| `destination` | Yes (not for `browse`) | — | Target directory, must start with `sdmc:/` |
+| `filename` | Yes (not for `browse`) | — | Output filename |
 | `ssl_verify` | No | `true` | Set to `false` to accept self-signed certificates |
+| `browse` | No | `false` | Set to `true` to browse the directory listing at `url`; `filename` is not used and `destination` is only the suggestion |
 
 ## Security
 
@@ -92,9 +108,9 @@ Configs from v1.0.x with a single `[downloader]` section still work; they simply
 
 | Button | Action |
 |--------|--------|
-| Up / Down | Select an entry |
-| `A` | Download the selected entry |
-| `B` | Return to the list after a download |
+| Up / Down | Select an entry or file |
+| `A` | Download the selected entry, or open a folder / pick a file while browsing |
+| `B` | Return to the list after a download, or go up one folder while browsing |
 | `+` | Exit the app |
 
 ## How It Works

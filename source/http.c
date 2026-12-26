@@ -469,7 +469,8 @@ static long long read_body_close(Conn *c, FILE *fp) {
 }
 
 /* ── Core download logic (recursive for redirects) ───────────────── */
-static int do_download(const char *url, const char *out_path,
+/* Writes to sink if given, otherwise creates out_path once the server answered 200 */
+static int do_download(const char *url, const char *out_path, FILE *sink,
                        bool ssl_verify, int depth) {
     if (depth > MAX_REDIRECTS) {
         printf("[ERROR] Too many redirects (>%d).\n", MAX_REDIRECTS);
@@ -530,7 +531,7 @@ static int do_download(const char *url, const char *out_path,
         if (get_location(hdr, location, sizeof(location))) {
             printf("  -> %s\n", location);
             free(hdr); conn_close(&c);
-            return do_download(location, out_path, ssl_verify, depth + 1);
+            return do_download(location, out_path, sink, ssl_verify, depth + 1);
         }
         printf("[ERROR] Redirect without Location header.\n");
         free(hdr); conn_close(&c); return status;
@@ -553,7 +554,7 @@ static int do_download(const char *url, const char *out_path,
     free(hdr);
 
     /* ── Open output file (overwrite if exists) ───────────────── */
-    FILE *fp = fopen(out_path, "wb");
+    FILE *fp = sink ? sink : fopen(out_path, "wb");
     if (!fp) {
         printf("[ERROR] Cannot create file: %s\n", out_path);
         conn_close(&c); return -1;
@@ -572,7 +573,7 @@ static int do_download(const char *url, const char *out_path,
     else
         received = read_body_close(&c, fp);
 
-    fclose(fp);
+    if (!sink) fclose(fp);
     conn_close(&c);
 
     printf("\n");
@@ -581,11 +582,15 @@ static int do_download(const char *url, const char *out_path,
         return -1;
     }
 
-    printf("[OK] %lld KB saved.\n", received / 1024);
+    printf("[OK] %lld KB received.\n", received / 1024);
     return 200;
 }
 
 /* ── Public API ──────────────────────────────────────────────────── */
 int http_download(const char *url, const char *out_path, bool ssl_verify) {
-    return do_download(url, out_path, ssl_verify, 0);
+    return do_download(url, out_path, NULL, ssl_verify, 0);
+}
+
+int http_download_to(const char *url, FILE *fp, bool ssl_verify) {
+    return do_download(url, NULL, fp, ssl_verify, 0);
 }

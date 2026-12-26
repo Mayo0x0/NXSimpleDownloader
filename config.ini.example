@@ -25,3 +25,17 @@ filename    = myupdate.nro
 url         = http://192.168.1.10/tools/mytool.nro
 destination = sdmc:/switch/MyTool/
 filename    = mytool.nro
+
+; ---------------------------------------------------------------------------
+; Browse entries: list all files and folders of a web server directory and
+; pick the file to download on the Switch. The server must have directory
+; listing enabled (Apache "Options +Indexes", nginx "autoindex on", ...).
+; After choosing a file you are asked for the target directory and file
+; name. Both are remembered per file in history.txt and prefilled next time.
+; ---------------------------------------------------------------------------
+[My Server]
+url         = http://192.168.1.10/files/
+browse      = true
+; Suggested target directory for files without history (default: sdmc:/)
+destination = sdmc:/switch/
+; ssl_verify = false

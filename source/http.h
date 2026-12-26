@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdio.h>
 
 /*
  * Simple HTTP/HTTPS file downloader for Nintendo Switch.
@@ -14,3 +15,6 @@
  * Returns the HTTP status code (e.g. 200), or -1 on connection error.
  */
 int http_download(const char *url, const char *out_path, bool ssl_verify);
+
+/* Same as http_download, but writes the body to an already open stream */
+int http_download_to(const char *url, FILE *fp, bool ssl_verify);
