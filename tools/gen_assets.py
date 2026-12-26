@@ -161,6 +161,7 @@ def make_screenshot(out_path: str):
     bullets = [
         "Downloads files via HTTP / HTTPS",
         "Multiple download entries in one list",
+        "Browse web server directory listings",
         "Configured with a simple .ini file",
         "SD card write enforcement",
         "Self-signed certificate support",
@@ -172,8 +173,8 @@ def make_screenshot(out_path: str):
         by += 38
 
     # Version / Author tags
-    ty2 = panel_y + panel_h + 14
-    for tag, col in [("v1.1.0", ACCENT), ("by Mayo0x0", LGRAY),
+    ty2 = max(panel_y + panel_h + 14, by + 10)
+    for tag, col in [("v1.2.0", ACCENT), ("by Mayo0x0", LGRAY),
                      ("PolyForm Noncommercial", DGRAY)]:
         bbox = draw.textbbox((0,0), tag, font=f_tag)
         tw = bbox[2] - bbox[0] + 24
